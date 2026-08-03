@@ -2,7 +2,7 @@
 
 > Snapshot of everything built so far, section by section, plus the roadmap templates
 > for what remains (EKS, Terraform, Terragrunt, deploy pipelines, logging).
-> Last updated: 2026-08-03, RND-026: the duplicated ECR-publish tail in CI extracted into a local composite action (`.github/actions/push-to-ecr`).
+> Last updated: 2026-08-03, RND-025: "total" is no longer a loggable exercise (derived from the three bests only), and lifters appear on the leaderboard from their first lift — missing lifts show N/A.
 
 ---
 
@@ -53,7 +53,7 @@ Core ranking API. Python 3.11 + Flask 3.0.3, served by gunicorn (2 workers).
 |---|---|---|
 | GET | `/health/live` | Liveness — deliberately **never** touches the DB (a DB outage should fail readiness, not restart pods) |
 | GET | `/health` | Readiness — `SELECT 1` DB ping, 503 when DB unreachable |
-| POST | `/api/rank` | Validates username/exercise/sex/weight/reps (reps ≤ 20 for Epley reliability, weight capped at world record + 2 kg, bodyweight capped at 640 kg — heaviest recorded human + margin, RND-020), computes 1RM, persists the log, returns competition + world-average percentile/tier. RND-011: when a Bearer token is present it is verified and the log is recorded under the token's username (a present-but-invalid token → 401; no token = guest mode, body username trusted) — closes the hole where any signed-in user could write history under another username. RND-008: if the request carries a Bearer token, forwards the user's best squat/bench/deadlift 1RMs to the leaderboards `/submit` (best-effort — a leaderboards outage never fails the rank; skipped until all three lifts have been logged; the leaderboards service dedups one row per user per sex via keep-the-best upsert). No lift verification yet — planned |
+| POST | `/api/rank` | Accepts only squat/bench/deadlift — "total" is rejected since RND-025 (it is derived from the three bests by the leaderboards flow, never logged). Validates username/exercise/sex/weight/reps (reps ≤ 20 for Epley reliability, weight capped at world record + 2 kg, bodyweight capped at 640 kg — heaviest recorded human + margin, RND-020), computes 1RM, persists the log, returns competition + world-average percentile/tier. RND-011: when a Bearer token is present it is verified and the log is recorded under the token's username (a present-but-invalid token → 401; no token = guest mode, body username trusted) — closes the hole where any signed-in user could write history under another username. RND-008: if the request carries a Bearer token, forwards the user's best squat/bench/deadlift 1RMs to the leaderboards `/submit` (best-effort — a leaderboards outage never fails the rank; RND-025: partial bests are forwarded from the very first lift, unlogged lifts sent as null; the leaderboards service dedups one row per user per sex via keep-the-best upsert). No lift verification yet — planned |
 | GET | `/api/users/<username>/history` | Paginated (limit ≤ 100), optional exercise filter |
 | GET | `/api/users/<username>/best` | Best 1RM per exercise (`DISTINCT ON`) |
 | GET | `/api/leaderboard` | Proxies to the leaderboards service; 502 if upstream down |
@@ -120,7 +120,7 @@ Public leaderboards + authenticated lift submission. Own Postgres, seeded with a
 |---|---|---|
 | GET | `/health/live`, `/health` | Standard split |
 | GET | `/api/leaderboards` | Top entries filtered by sex / weight class / lift |
-| POST | `/api/leaderboards/submit` | Requires valid JWT; positive-number validation on all lift fields **plus a per-lift world-record+2 kg ceiling enforced here** (RND-011 — the board is proxy-reachable, so it can't trust the backend to be the only caller; a direct POST can no longer manufacture a #1 entry); first time an entry ranks ≤ 200 it triggers the verification mail (RND-009) |
+| POST | `/api/leaderboards/submit` | Requires valid JWT; lifts are optional (RND-025: missing/null = "not logged yet", stored as 0 so the GREATEST upsert keeps existing bests; at least one lift required; reads surface 0 as null and hide total/ratio until all three are in — frontend shows N/A) but any present lift gets positive-number validation **plus a per-lift world-record+2 kg ceiling enforced here** (RND-011 — the board is proxy-reachable, so it can't trust the backend to be the only caller; a direct POST can no longer manufacture a #1 entry); first time an entry ranks ≤ 200 it triggers the verification mail (RND-009) |
 | GET | `/metrics` | Prometheus |
 
 Tests: `test_board.py`, `test_crypto.py`, `test_extract.py`.
@@ -136,7 +136,7 @@ React 18 + Vite, served by **unprivileged nginx** which doubles as the API gatew
 ### Application code
 | File | What it does |
 |---|---|
-| `src/App.jsx` | Dashboard: lift input form, rank results, history, leaderboard page; client-side world-record sanity check (UX only — backend is the real gate); intro overlay shows a first-visit greeting vs. "welcome back" (online: `first_login` from auth; guest: per-username `mfr_greeted_*` localStorage flag); absurd-weight prompts (500kg+ → car / truck / Merkava Mk4 / TON 618) replace the record message, on both the lift weight and the bodyweight (bodyweight blocked past 640 kg with the tier question shown alongside the cap notice); easter egg: exactly 70,000 kg in either field redirects to a YouTube video on submit |
+| `src/App.jsx` | Dashboard: lift input form (squat/bench/deadlift only — "total" removed in RND-025, it's auto-computed on the leaderboard), rank results, history, leaderboard page; client-side world-record sanity check (UX only — backend is the real gate); intro overlay shows a first-visit greeting vs. "welcome back" (online: `first_login` from auth; guest: per-username `mfr_greeted_*` localStorage flag); absurd-weight prompts (500kg+ → car / truck / Merkava Mk4 / TON 618) replace the record message, on both the lift weight and the bodyweight (bodyweight blocked past 640 kg with the tier question shown alongside the cap notice); easter egg: exactly 70,000 kg in either field redirects to a YouTube video on submit |
 | `src/LoginPage.jsx` + `src/auth.js` | Signup/login UI, access-token handling, silent refresh |
 | `src/RankBadge.jsx` / `.css` + `src/tiers.js` | Tier badge rendering (Copper → Elite) |
 | `src/ErrorBoundary.jsx` | Catches render errors instead of white-screening |
@@ -279,7 +279,7 @@ Local stand-in for EKS so the whole GitOps loop runs on one machine.
 - All three Flask services expose `/metrics` via `prometheus-flask-exporter` with **gunicorn multiprocess mode** (per-worker counters aggregated through `PROMETHEUS_MULTIPROC_DIR`) — without this, scrapes would return only one random worker's numbers.
 - **RND-012 fix:** the services previously used `GunicornPrometheusMetrics`, which registers **no** `/metrics` route (it expects a separate metrics server started from a gunicorn `when_ready` hook that was never configured) — under gunicorn, in-cluster `/metrics` was a 404 and every ServiceMonitor target was down. Switched to `GunicornInternalPrometheusMetrics`, which serves `/metrics` on the app port itself. Caught by a gunicorn-mode smoke test; explains why the §13 "verify 9 targets up" follow-up never passed.
 - **Custom business metrics (RND-012)**, all `fitrank_*`-prefixed, defined next to the exporter init in each service's `app.py` (`prometheus-client` now pinned directly in each `requirements.txt`):
-  - backend: `fitrank_ranks_total{exercise,sex,tier}` counter, `fitrank_one_rm_kg{exercise}` histogram (buckets 40–1000 kg), `fitrank_leaderboard_sync_total{outcome=synced|incomplete|failed}` counter.
+  - backend: `fitrank_ranks_total{exercise,sex,tier}` counter, `fitrank_one_rm_kg{exercise}` histogram (buckets 40–1000 kg), `fitrank_leaderboard_sync_total{outcome=synced|failed}` counter (the `incomplete` outcome was retired in RND-025 — partial bests now sync).
   - auth: `fitrank_signups_total{outcome=created|rejected|conflict}`, `fitrank_logins_total{outcome=success|rejected}` counters.
   - leaderboards: `fitrank_board_submissions_total{sex}` counter, `fitrank_board_size{sex}` gauge (DB count, `multiprocess_mode="livemostrecent"` so workers don't sum a global truth), `fitrank_top200_mails_total{outcome=sent|failed}` counter.
 

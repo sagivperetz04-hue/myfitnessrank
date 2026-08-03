@@ -29,15 +29,16 @@ def submit_bests(bearer: str, sex: str, bodyweight_kg: float, bests: dict) -> No
 
     Identity and dedup are owned by the leaderboards service: it takes the
     user from the bearer token and upserts one row per (sex, user) keeping
-    the best of each lift, so resubmits can never create duplicates.
+    the best of each lift, so resubmits can never create duplicates. Lifts
+    not yet logged are sent as null — the board shows them as missing.
     """
     resp = requests.post(
         f"{_LEADERBOARDS_URL}/api/leaderboards/submit",
         json={
             "sex": sex,
-            "squat_kg": bests["squat"],
-            "bench_kg": bests["bench"],
-            "deadlift_kg": bests["deadlift"],
+            "squat_kg": bests.get("squat"),
+            "bench_kg": bests.get("bench"),
+            "deadlift_kg": bests.get("deadlift"),
             "bodyweight_kg": bodyweight_kg,
         },
         headers={"Authorization": bearer},

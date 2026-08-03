@@ -7,7 +7,6 @@ from db import get_connection, return_connection
 from services.board import (
     TOP_N,
     VALID_SEXES,
-    WORLD_RECORDS_KG,
     board_size,
     lift_cap,
     mark_notified,
@@ -137,6 +136,10 @@ def _maybe_send_top200_mail(conn, claims, entry, meta):
     retries on the next submit; once stamped it is never sent again. Verification
     itself is manual for now — the mail asks for video + bodyweight proof.
     """
+    # An incomplete entry has no public total yet — its rank isn't earned until
+    # all three lifts are in, so the congratulation mail waits too.
+    if entry["total_kg"] is None:
+        return
     if entry["rank"] > TOP_N or meta["notified_at"] is not None:
         return
     email = claims.get("email")
@@ -166,19 +169,30 @@ def submit():
         return jsonify({"error": "sex must be M or F"}), 400
 
     lifts = {}
-    for field in ("squat_kg", "bench_kg", "deadlift_kg", "bodyweight_kg"):
+    for field in ("squat_kg", "bench_kg", "deadlift_kg"):
+        # A missing/null lift means "not logged yet" — stored as 0 so the
+        # upsert's GREATEST keeps any best already on the board (RND-025).
+        if body.get(field) is None:
+            lifts[field] = 0.0
+            continue
         value = _positive_number(body, field)
         if value is None:
             return jsonify({"error": f"{field} must be a positive number"}), 400
         # A total is only credible if each lift is; reject anything past the
         # world record so a direct POST can't manufacture a #1 entry.
-        if field in WORLD_RECORDS_KG and value > lift_cap(field):
+        if value > lift_cap(field):
             return jsonify(
                 {
                     "error": f"{field} exceeds the accepted maximum of {lift_cap(field)} kg"
                 }
             ), 400
         lifts[field] = value
+    if not any(lifts.values()):
+        return jsonify({"error": "at least one lift is required"}), 400
+
+    bodyweight_kg = _positive_number(body, "bodyweight_kg")
+    if bodyweight_kg is None:
+        return jsonify({"error": "bodyweight_kg must be a positive number"}), 400
 
     try:
         conn = _db()
@@ -190,7 +204,7 @@ def submit():
             squat_kg=lifts["squat_kg"],
             bench_kg=lifts["bench_kg"],
             deadlift_kg=lifts["deadlift_kg"],
-            bodyweight_kg=lifts["bodyweight_kg"],
+            bodyweight_kg=bodyweight_kg,
         )
     except Exception as exc:
         log.error("db error in /submit: %s", exc)
