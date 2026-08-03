@@ -2,7 +2,7 @@
 
 > Snapshot of everything built so far, section by section, plus the roadmap templates
 > for what remains (EKS, Terraform, Terragrunt, deploy pipelines, logging).
-> Last updated: 2026-07-12, bodyweight cap 640 kg on both layers + absurd prompts on bodyweight (RND-020).
+> Last updated: 2026-08-03, RND-026: the duplicated ECR-publish tail in CI extracted into a local composite action (`.github/actions/push-to-ecr`).
 
 ---
 
@@ -291,7 +291,7 @@ Status: RND-005 merged to master (PR #4, 2026-07-02); first live sync exposed an
 
 ---
 
-## 11. CI — GitHub Actions (`.github/workflows/ci.yml`)
+## 11. CI — GitHub Actions (`.github/workflows/ci.yml`, `.github/actions/`)
 
 Per-service pipelines (RND-018). Triggers: **PRs to master** (the merge gate) and
 **pushes to master** (the staging deploy) + workflow_dispatch (the release workflow dispatches CI onto its promotion branch — GITHUB_TOKEN pushes never trigger workflows) — feature-branch pushes without a PR run
@@ -305,8 +305,17 @@ runs on the same ref).
 | `frontend` | Run only if changed: npm ci (`--ignore-scripts`) → lint → vitest → build → docker build → same ECR push flow |
 | `ci-ok` | **The single required status check** — always runs, fails if any needed job failed, passes when jobs were skipped by the path filter (prevents the required-checks deadlock on path-filtered workflows) |
 
+### Local composite actions (`.github/actions/`)
+| Action | What it does |
+|---|---|
+| `push-to-ecr` | RND-026: the ECR-publish tail every service job shared — AWS-configured check → OIDC assume-role → ECR login → tag and push under both the commit sha and the chart-pinned tag. Was copy-pasted four times (~136 lines); now one file with four call sites. Inputs: `service`, `values-file`, optional `service-key` (set for the two services whose tag lives nested under `helm/core/values.yaml`; omitted for single-service charts), `role-arn`, `aws-region` |
+
+Only the publish tail was extracted — the lint/test halves stay inline because they genuinely differ per service (backend needs a `postgres` service container, auth a test `JWT_SIGNING_KEY`, frontend is Node rather than Python), and job-level keys like `services:` cannot be supplied by a composite action.
+
 Standards enforced:
-- **Every `uses:` is pinned to a full commit SHA** with the version as a trailing comment — resolved live from the GitHub API, never from memory.
+- **Every `uses:` is pinned to a full commit SHA** with the version as a trailing comment — resolved live from the GitHub API, never from memory. Local actions (`./.github/actions/*`) are the exception: they resolve against the checked-out commit, so they are already pinned by the repo itself.
+- Each service's path filter includes `.github/actions/**` — a change to a shared action must rebuild every service that uses it.
+- Composite actions cannot read the `secrets` context, so credentials are passed in as inputs by the calling job (which keeps `id-token: write` at the job level).
 - Pip/npm caches keyed on lockfiles; Python 3.11 / Node 22 pinned.
 - Secrets never referenced in `if:` expressions directly (exposed via step output instead).
 - Branch protection on `master` requires the `CI OK` check (enabled 2026-07-12 — it was documented but never actually enabled).

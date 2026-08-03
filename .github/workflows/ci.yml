@@ -48,19 +48,23 @@ jobs:
               - 'helm/core/**'
               - 'helm/web-service/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/**'
             auth:
               - 'auth/**'
               - 'helm/core/**'
               - 'helm/web-service/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/**'
             leaderboards:
               - 'leaderboards/**'
               - 'helm/leaderboards/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/**'
             frontend:
               - 'frontend/**'
               - 'helm/frontend/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/**'
 
   # ── Backend ────────────────────────────────────────────────────────────────
   backend:
@@ -112,43 +116,14 @@ jobs:
       - name: Build Docker image
         run: docker build --no-cache --tag "myfitnessrank/backend:${{ github.sha }}" backend/
 
-      - name: Check AWS secrets are configured
-        id: aws-check
-        if: github.event_name == 'push'
-        env:
-          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
-        run: |
-          if [[ -n "$AWS_ROLE_ARN" ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Configure AWS credentials
-        if: steps.aws-check.outputs.ready == 'true'
-        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b  # v6.2.0
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Login to Amazon ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@fa648b43de3d4d023bcb3f89ed6940096949c419  # v2.1.5
-
-      # Staging (EKS) inherits the chart-default image tag, so a master merge
-      # publishes both the immutable sha tag and the chart tag.
       - name: Push to ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        env:
-          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
-        run: |
-          chart_tag=$(awk -v a="^backend:" '$0 ~ a{s=1; next} s && /^[a-z]/{s=0} s && /image:/{f=1} s && f && /tag:/{gsub(/[" ]/,"",$2); print $2; exit}' helm/core/values.yaml)
-          [[ -n "$chart_tag" ]] || { echo "no chart tag for backend"; exit 1; }
-          for tag in "${{ github.sha }}" "$chart_tag"; do
-            docker tag "myfitnessrank/backend:${{ github.sha }}" "${REGISTRY}/myfitnessrank/backend:${tag}"
-            docker push "${REGISTRY}/myfitnessrank/backend:${tag}"
-          done
+        uses: ./.github/actions/push-to-ecr
+        with:
+          service: backend
+          values-file: helm/core/values.yaml
+          service-key: backend
+          role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
   # ── Auth ───────────────────────────────────────────────────────────────────
   auth:
@@ -187,41 +162,14 @@ jobs:
       - name: Build Docker image
         run: docker build --no-cache --tag "myfitnessrank/auth:${{ github.sha }}" auth/
 
-      - name: Check AWS secrets are configured
-        id: aws-check
-        if: github.event_name == 'push'
-        env:
-          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
-        run: |
-          if [[ -n "$AWS_ROLE_ARN" ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Configure AWS credentials
-        if: steps.aws-check.outputs.ready == 'true'
-        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b  # v6.2.0
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Login to Amazon ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@fa648b43de3d4d023bcb3f89ed6940096949c419  # v2.1.5
-
       - name: Push to ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        env:
-          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
-        run: |
-          chart_tag=$(awk -v a="^auth:" '$0 ~ a{s=1; next} s && /^[a-z]/{s=0} s && /image:/{f=1} s && f && /tag:/{gsub(/[" ]/,"",$2); print $2; exit}' helm/core/values.yaml)
-          [[ -n "$chart_tag" ]] || { echo "no chart tag for auth"; exit 1; }
-          for tag in "${{ github.sha }}" "$chart_tag"; do
-            docker tag "myfitnessrank/auth:${{ github.sha }}" "${REGISTRY}/myfitnessrank/auth:${tag}"
-            docker push "${REGISTRY}/myfitnessrank/auth:${tag}"
-          done
+        uses: ./.github/actions/push-to-ecr
+        with:
+          service: auth
+          values-file: helm/core/values.yaml
+          service-key: auth
+          role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
   # ── Leaderboards ───────────────────────────────────────────────────────────
   leaderboards:
@@ -258,41 +206,13 @@ jobs:
       - name: Build Docker image
         run: docker build --no-cache --tag "myfitnessrank/leaderboards:${{ github.sha }}" leaderboards/
 
-      - name: Check AWS secrets are configured
-        id: aws-check
-        if: github.event_name == 'push'
-        env:
-          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
-        run: |
-          if [[ -n "$AWS_ROLE_ARN" ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Configure AWS credentials
-        if: steps.aws-check.outputs.ready == 'true'
-        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b  # v6.2.0
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Login to Amazon ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@fa648b43de3d4d023bcb3f89ed6940096949c419  # v2.1.5
-
       - name: Push to ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        env:
-          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
-        run: |
-          chart_tag=$(awk '/^image:/{f=1} f && /tag:/{gsub(/[" ]/,"",$2); print $2; exit}' helm/leaderboards/values.yaml)
-          [[ -n "$chart_tag" ]] || { echo "no chart tag for leaderboards"; exit 1; }
-          for tag in "${{ github.sha }}" "$chart_tag"; do
-            docker tag "myfitnessrank/leaderboards:${{ github.sha }}" "${REGISTRY}/myfitnessrank/leaderboards:${tag}"
-            docker push "${REGISTRY}/myfitnessrank/leaderboards:${tag}"
-          done
+        uses: ./.github/actions/push-to-ecr
+        with:
+          service: leaderboards
+          values-file: helm/leaderboards/values.yaml
+          role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
   # ── Frontend ───────────────────────────────────────────────────────────────
   frontend:
@@ -334,43 +254,13 @@ jobs:
         working-directory: .
         run: docker build --no-cache --tag "myfitnessrank/frontend:${{ github.sha }}" frontend/
 
-      - name: Check AWS secrets are configured
-        id: aws-check
-        if: github.event_name == 'push'
-        working-directory: .
-        env:
-          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
-        run: |
-          if [[ -n "$AWS_ROLE_ARN" ]]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Configure AWS credentials
-        if: steps.aws-check.outputs.ready == 'true'
-        uses: aws-actions/configure-aws-credentials@e7f100cf4c008499ea8adda475de1042d6975c7b  # v6.2.0
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Login to Amazon ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        id: ecr-login
-        uses: aws-actions/amazon-ecr-login@fa648b43de3d4d023bcb3f89ed6940096949c419  # v2.1.5
-
       - name: Push to ECR
-        if: steps.aws-check.outputs.ready == 'true'
-        working-directory: .
-        env:
-          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
-        run: |
-          chart_tag=$(awk '/^image:/{f=1} f && /tag:/{gsub(/[" ]/,"",$2); print $2; exit}' helm/frontend/values.yaml)
-          [[ -n "$chart_tag" ]] || { echo "no chart tag for frontend"; exit 1; }
-          for tag in "${{ github.sha }}" "$chart_tag"; do
-            docker tag "myfitnessrank/frontend:${{ github.sha }}" "${REGISTRY}/myfitnessrank/frontend:${tag}"
-            docker push "${REGISTRY}/myfitnessrank/frontend:${tag}"
-          done
+        uses: ./.github/actions/push-to-ecr
+        with:
+          service: frontend
+          values-file: helm/frontend/values.yaml
+          role-arn: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
 
   # ── Required check ─────────────────────────────────────────────────────────
   # The one status check branch protection requires. Always runs; passes when

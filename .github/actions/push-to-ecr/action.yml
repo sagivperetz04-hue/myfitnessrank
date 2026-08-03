@@ -1,0 +1,84 @@
+# Publishes an already-built service image to ECR under two tags: the immutable
+# commit sha and the tag pinned in the service's Helm values. Staging (EKS)
+# inherits the chart-default tag, so a master merge must publish both.
+#
+# No-ops unless the caller is a push event with AWS credentials configured, so
+# pull requests build and verify without needing registry access.
+name: Push service image to ECR
+description: Tag and push a locally built service image to ECR as both the commit sha and the chart-pinned tag.
+
+inputs:
+  service:
+    description: Service name — used for both the local image and the ECR repository path.
+    required: true
+  values-file:
+    description: Helm values file holding the image tag this service deploys under.
+    required: true
+  service-key:
+    description: >-
+      Top-level key to read the tag from when the values file holds several
+      services (helm/core/values.yaml). Omit for single-service charts.
+    required: false
+    default: ""
+  role-arn:
+    description: IAM role to assume via OIDC. Empty means AWS is not configured — the push is skipped.
+    required: true
+  aws-region:
+    description: AWS region of the ECR registry.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Composite steps do not inherit the caller's `defaults.run.working-directory`,
+    # but pin it anyway so a caller that sets one (the frontend job) cannot
+    # change where the values file and docker context resolve from.
+    - name: Check AWS secrets are configured
+      id: aws-check
+      if: github.event_name == 'push'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        AWS_ROLE_ARN: ${{ inputs.role-arn }}
+      run: |
+        if [[ -n "$AWS_ROLE_ARN" ]]; then
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Configure AWS credentials
+      if: steps.aws-check.outputs.ready == 'true'
+      uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c  # v6.2.3
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+
+    - name: Login to Amazon ECR
+      if: steps.aws-check.outputs.ready == 'true'
+      id: ecr-login
+      uses: aws-actions/amazon-ecr-login@d539f0932e70871a027e9d5a9d8fc38589180a64  # v2.1.6
+
+    - name: Push to ECR
+      if: steps.aws-check.outputs.ready == 'true'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        SERVICE: ${{ inputs.service }}
+        VALUES_FILE: ${{ inputs.values-file }}
+        SERVICE_KEY: ${{ inputs.service-key }}
+        SHA: ${{ github.sha }}
+      run: |
+        chart_tag=$(awk -v key="$SERVICE_KEY" '
+          key == ""                     { s=1 }
+          key != "" && $0 ~ "^" key ":" { s=1; next }
+          key != "" && s && /^[a-z]/    { s=0 }
+          s && /image:/                 { f=1 }
+          s && f && /tag:/              { gsub(/[" ]/,"",$2); print $2; exit }
+        ' "$VALUES_FILE")
+        [[ -n "$chart_tag" ]] || { echo "no chart tag for ${SERVICE} in ${VALUES_FILE}"; exit 1; }
+        for tag in "$SHA" "$chart_tag"; do
+          docker tag "myfitnessrank/${SERVICE}:${SHA}" "${REGISTRY}/myfitnessrank/${SERVICE}:${tag}"
+          docker push "${REGISTRY}/myfitnessrank/${SERVICE}:${tag}"
+        done
