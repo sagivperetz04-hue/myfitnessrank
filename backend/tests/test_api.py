@@ -85,7 +85,7 @@ class TestRankHappyPath:
         assert r2.status_code == 200
 
     def test_all_exercises_accepted(self, client):
-        for exercise in ("squat", "bench", "deadlift", "total"):
+        for exercise in ("squat", "bench", "deadlift"):
             r = client.post("/api/rank", json={**VALID, "exercise": exercise})
             assert r.status_code == 200, f"exercise={exercise} failed"
 
@@ -118,6 +118,13 @@ class TestRankValidation:
     def test_invalid_exercise_returns_400(self, client):
         assert (
             client.post("/api/rank", json={**VALID, "exercise": "curls"}).status_code
+            == 400
+        )
+
+    def test_total_exercise_returns_400(self, client):
+        # total is derived from the three bests, never logged directly
+        assert (
+            client.post("/api/rank", json={**VALID, "exercise": "total"}).status_code
             == 400
         )
 
@@ -230,12 +237,13 @@ class TestRankLeaderboardSync:
         assert self._log(client, "squat", 100).status_code == 200
         assert calls == []
 
-    def test_incomplete_total_is_not_forwarded(self, client, monkeypatch, make_token):
+    def test_partial_bests_are_forwarded(self, client, monkeypatch, make_token):
+        # RND-025: a lifter appears on the board after their first lift
         calls = self._capture(monkeypatch)
         auth = self._auth(make_token)
         assert self._log(client, "squat", 100, auth).status_code == 200
-        assert self._log(client, "bench", 80, auth).status_code == 200
-        assert calls == []
+        assert len(calls) == 1
+        assert calls[0]["bests"] == {"squat": 116.7}
 
     def test_full_total_forwards_best_one_rms(self, client, monkeypatch, make_token):
         calls = self._capture(monkeypatch)
@@ -244,8 +252,8 @@ class TestRankLeaderboardSync:
         self._log(client, "squat", 120, auth)  # 1RM 140.0 — the best
         self._log(client, "bench", 80, auth)  # 1RM 93.3
         self._log(client, "deadlift", 140, auth)  # 1RM 163.3 — completes the total
-        assert len(calls) == 1
-        call = calls[0]
+        assert len(calls) == 4  # every signed-in lift syncs the bests so far
+        call = calls[-1]
         assert call["bearer"] == auth["Authorization"]
         assert call["sex"] == "M"
         assert call["bodyweight_kg"] == 85

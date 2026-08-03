@@ -48,15 +48,19 @@ def clamp_limit(limit) -> int:
 
 
 def _row_to_public(rank: int, row: dict) -> dict:
+    # 0 in a lift column means "not logged yet" (RND-025) — surfaced as null so
+    # the UI shows N/A. A total (and its BW ratio) only exists once all three
+    # lifts are in; until then the stored partial sum stays private, it is only
+    # used to rank the entry.
+    lifts = {f: float(row[f]) or None for f in ("squat_kg", "bench_kg", "deadlift_kg")}
+    complete = all(v is not None for v in lifts.values())
     return {
         "rank": rank,
         "name": decrypt_name(row["name_enc"]),
         "bodyweight_kg": float(row["bodyweight_kg"]),
-        "squat_kg": float(row["squat_kg"]),
-        "bench_kg": float(row["bench_kg"]),
-        "deadlift_kg": float(row["deadlift_kg"]),
-        "total_kg": float(row["total_kg"]),
-        "bw_ratio": float(row["bw_ratio"]),
+        **lifts,
+        "total_kg": float(row["total_kg"]) if complete else None,
+        "bw_ratio": float(row["bw_ratio"]) if complete else None,
         "source": row["source"],
     }
 

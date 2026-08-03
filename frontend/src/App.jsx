@@ -4,7 +4,7 @@ import { TIER_COLORS } from './tiers'
 import { LoginPage } from './LoginPage'
 import { getAccessToken, logout, restoreSession } from './auth'
 
-const EXERCISES = ['squat', 'bench', 'deadlift', 'total']
+const EXERCISES = ['squat', 'bench', 'deadlift']
 
 // Open / super-heavyweight classes have no upper bound — show their key as "NNN+"
 const OPEN_CLASS_LABELS = { 140: '120+', 100: '84+' }
@@ -15,7 +15,6 @@ const WORLD_RECORDS = {
   squat:    525,
   bench:    355,
   deadlift: 505,
-  total:    1152.5,
 }
 const WR_MARGIN_KG = 2
 
@@ -208,7 +207,6 @@ export function LiftForm({ username, onResult }) {
     return (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
   }
 
-  const isTotal = form.exercise === 'total'
   const weightLimit = WORLD_RECORDS[form.exercise] + WR_MARGIN_KG
   const overLimit = parseFloat(form.weight_kg) > weightLimit
   const absurdMsg = ABSURD_WEIGHTS.find(
@@ -244,7 +242,7 @@ export function LiftForm({ username, onResult }) {
           username,
           exercise:      form.exercise,
           weight_kg:     parseFloat(form.weight_kg),
-          reps:          isTotal ? 1 : parseInt(form.reps, 10),
+          reps:          parseInt(form.reps, 10),
           bodyweight_kg: parseFloat(form.bodyweight_kg),
           sex:           form.sex,
         }),
@@ -270,21 +268,19 @@ export function LiftForm({ username, onResult }) {
 
       <div className="form-row">
         <label>
-          {isTotal ? 'Total (kg)' : 'Weight (kg)'}
+          Weight (kg)
           <input
             type="number" min="1" step="0.5" required
             value={form.weight_kg} onChange={set('weight_kg')}
           />
         </label>
-        {!isTotal && (
-          <label>
-            Reps (1–20)
-            <input
-              type="number" min="1" max="20" required
-              value={form.reps} onChange={set('reps')}
-            />
-          </label>
-        )}
+        <label>
+          Reps (1–20)
+          <input
+            type="number" min="1" max="20" required
+            value={form.reps} onChange={set('reps')}
+          />
+        </label>
       </div>
 
       <div className="form-row">
@@ -495,7 +491,9 @@ function LeaderboardView() {
                 <td>{e.bodyweight_kg.toFixed(1)}</td>
                 {LB_COLUMNS.map((col) => (
                   <td key={col.key} className={sort === col.key ? 'lb-active-col' : ''}>
-                    {col.key === 'ratio' ? e[col.field].toFixed(2) : e[col.field].toFixed(1)}
+                    {e[col.field] == null
+                      ? 'N/A'
+                      : e[col.field].toFixed(col.key === 'ratio' ? 2 : 1)}
                   </td>
                 ))}
               </tr>
