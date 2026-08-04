@@ -73,3 +73,64 @@ class TestAssignTier:
 
     def test_just_below_bronze(self):
         assert assign_tier(49) == "Copper"
+
+
+class TestGlobalStandardsCalibration:
+    """The seeded thresholds must stay inside what the submission gate allows.
+
+    A threshold above the world record can never be met — /api/rank rejects
+    anything over WR + 2 — so the tier behind it is unreachable. RND-028: the
+    open-class deadlift capped at Platinum and a record total scored Gold.
+    """
+
+    @staticmethod
+    def _load():
+        import importlib.util
+        import pathlib
+        import re
+
+        base = pathlib.Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location(
+            "gen", base / "scripts" / "generate_global_standards.py"
+        )
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+
+        sql = (base / "scripts" / "seed_global_standards.sql").read_text()
+        rows = [
+            (m[1], m[2], int(m[3]), int(m[4]), float(m[5]), m[6])
+            for m in re.finditer(
+                r"\('(\w+)', '(\w)', (\d+), (\d+), ([\d.]+), '(\w+)'\)", sql
+            )
+        ]
+        assert rows, "seed SQL parsed empty"
+        return gen.WORLD_RECORDS_KG, rows
+
+    def test_no_threshold_exceeds_its_world_record(self):
+        records, rows = self._load()
+        over = [r for r in rows if r[4] > records[r[0]]]
+        assert over == [], f"thresholds above the world record: {over}"
+
+    def test_top_tier_is_reachable_for_every_lift_and_class(self):
+        records, rows = self._load()
+        margin = 2
+        unreachable = []
+        for lift, sex, wc, pct, min_kg, track in rows:
+            if track != "competition" or pct != 99:
+                continue
+            if min_kg > records[lift] + margin:
+                unreachable.append((lift, sex, wc, min_kg))
+        assert unreachable == [], f"Elite unreachable for: {unreachable}"
+
+    def test_seed_upserts_so_a_persisted_db_can_be_corrected(self):
+        # initdb only runs on a fresh volume; DO NOTHING would leave stale
+        # thresholds in place forever on staging and prod.
+        import pathlib
+
+        sql = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "scripts"
+            / "seed_global_standards.sql"
+        ).read_text()
+        assert "DO UPDATE SET min_kg = EXCLUDED.min_kg" in sql
+        assert "ON CONFLICT DO NOTHING" not in sql

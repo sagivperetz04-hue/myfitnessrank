@@ -1,0 +1,86 @@
+{{- if .Values.standardsJob.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "postgres.fullname" . }}-standards
+  labels:
+    {{- include "postgres.labels" . | nindent 4 }}
+  annotations:
+    # initdb runs only when the data directory is empty, so a persisted volume
+    # keeps whatever thresholds it was first seeded with — RND-028 shipped a
+    # correction that would never have reached staging or prod without this.
+    # A tracked resource rather than a hook, for the reason in RND-024: ArgoCD's
+    # operation-resume path runs with skipHooks=true, so a PostSync hook is
+    # silently dropped when a sync pauses and resumes. Replace=true recreates
+    # the Job despite Job immutability; the seed is an idempotent upsert, so
+    # re-running it on every sync is harmless.
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: Replace=true
+    checksum/standards: {{ .Files.Get "files/initdb/02-seed-global-standards.sql" | sha256sum }}
+spec:
+  backoffLimit: {{ .Values.standardsJob.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "postgres.labels" . | nindent 8 }}
+      annotations:
+        checksum/standards: {{ .Files.Get "files/initdb/02-seed-global-standards.sql" | sha256sum }}
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: standards
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          # Retry so the Job tolerates the database still starting on a fresh install.
+          command:
+            - sh
+            - -c
+            - |
+              for i in $(seq 1 30); do
+                psql -v ON_ERROR_STOP=1 -f /standards/02-seed-global-standards.sql && exit 0
+                echo "standards reconcile attempt $i failed; retrying in 5s"
+                sleep 5
+              done
+              exit 1
+          env:
+            - name: PGHOST
+              value: {{ include "postgres.fullname" . }}
+            - name: PGPORT
+              value: {{ .Values.service.port | quote }}
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: password
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: database
+          volumeMounts:
+            - name: standards
+              mountPath: /standards
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: standards
+          configMap:
+            name: {{ include "postgres.fullname" . }}-initdb
+            items:
+              - key: 02-seed-global-standards.sql
+                path: 02-seed-global-standards.sql
+{{- end }}
