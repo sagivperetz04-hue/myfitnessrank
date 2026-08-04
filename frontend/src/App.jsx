@@ -4,7 +4,7 @@ import { TIER_COLORS } from './tiers'
 import { LoginPage } from './LoginPage'
 import { getAccessToken, logout, restoreSession } from './auth'
 
-const EXERCISES = ['squat', 'bench', 'deadlift']
+const EXERCISES = ['squat', 'bench', 'deadlift', 'total']
 
 // Open / super-heavyweight classes have no upper bound — show their key as "NNN+"
 const OPEN_CLASS_LABELS = { 140: '120+', 100: '84+' }
@@ -15,6 +15,7 @@ const WORLD_RECORDS = {
   squat:    525,
   bench:    355,
   deadlift: 505,
+  total:    1152.5,
 }
 const WR_MARGIN_KG = 2
 
@@ -207,11 +208,14 @@ export function LiftForm({ username, onResult }) {
     return (e) => setForm((f) => ({ ...f, [field]: e.target.value }))
   }
 
+  const isTotal = form.exercise === 'total'
   const weightLimit = WORLD_RECORDS[form.exercise] + WR_MARGIN_KG
   const overLimit = parseFloat(form.weight_kg) > weightLimit
-  const absurdMsg = ABSURD_WEIGHTS.find(
-    ({ floor }) => parseFloat(form.weight_kg) >= floor,
-  )?.msg
+  // A total legitimately runs past a tonne, so the "are you a truck?" prompts
+  // would fire on honest entries — they stay on the single lifts only (RND-027).
+  const absurdMsg = isTotal
+    ? undefined
+    : ABSURD_WEIGHTS.find(({ floor }) => parseFloat(form.weight_kg) >= floor)?.msg
   const overBodyweight = parseFloat(form.bodyweight_kg) > BODYWEIGHT_CAP_KG
   const absurdBwMsg = ABSURD_WEIGHTS.find(
     ({ floor }) => parseFloat(form.bodyweight_kg) >= floor,
@@ -242,7 +246,7 @@ export function LiftForm({ username, onResult }) {
           username,
           exercise:      form.exercise,
           weight_kg:     parseFloat(form.weight_kg),
-          reps:          parseInt(form.reps, 10),
+          reps:          isTotal ? 1 : parseInt(form.reps, 10),
           bodyweight_kg: parseFloat(form.bodyweight_kg),
           sex:           form.sex,
         }),
@@ -268,19 +272,21 @@ export function LiftForm({ username, onResult }) {
 
       <div className="form-row">
         <label>
-          Weight (kg)
+          {isTotal ? 'Total (kg)' : 'Weight (kg)'}
           <input
             type="number" min="1" step="0.5" required
             value={form.weight_kg} onChange={set('weight_kg')}
           />
         </label>
-        <label>
-          Reps (1–20)
-          <input
-            type="number" min="1" max="20" required
-            value={form.reps} onChange={set('reps')}
-          />
-        </label>
+        {!isTotal && (
+          <label>
+            Reps (1–20)
+            <input
+              type="number" min="1" max="20" required
+              value={form.reps} onChange={set('reps')}
+            />
+          </label>
+        )}
       </div>
 
       <div className="form-row">
@@ -303,12 +309,18 @@ export function LiftForm({ username, onResult }) {
 
       {overLimit && (
         <p className="over-limit" role="alert">
-          {absurdMsg ?? (
+          {absurdMsg ?? (isTotal ? (
+            <>
+              That would be a new world record — the all-time best total is
+              {' '}{WORLD_RECORDS.total} kg. Go set it officially, then come back
+              and we&apos;ll rank it.
+            </>
+          ) : (
             <>
               Really? That&apos;s above the world record ({weightLimit - WR_MARGIN_KG} kg).
               Check the weight — or go claim the record.
             </>
-          )}
+          ))}
         </p>
       )}
       {overBodyweight && (

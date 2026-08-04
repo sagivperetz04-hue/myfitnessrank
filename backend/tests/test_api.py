@@ -85,7 +85,7 @@ class TestRankHappyPath:
         assert r2.status_code == 200
 
     def test_all_exercises_accepted(self, client):
-        for exercise in ("squat", "bench", "deadlift"):
+        for exercise in ("squat", "bench", "deadlift", "total"):
             r = client.post("/api/rank", json={**VALID, "exercise": exercise})
             assert r.status_code == 200, f"exercise={exercise} failed"
 
@@ -121,11 +121,22 @@ class TestRankValidation:
             == 400
         )
 
-    def test_total_exercise_returns_400(self, client):
-        # total is derived from the three bests, never logged directly
+    def test_total_above_world_record_returns_400(self, client):
+        # RND-027: total is loggable again, but the WR+2 gate still applies
         assert (
-            client.post("/api/rank", json={**VALID, "exercise": "total"}).status_code
+            client.post(
+                "/api/rank", json={**VALID, "exercise": "total", "weight_kg": 1200}
+            ).status_code
             == 400
+        )
+
+    def test_total_at_world_record_accepted(self, client):
+        assert (
+            client.post(
+                "/api/rank",
+                json={**VALID, "exercise": "total", "weight_kg": 1152.5, "reps": 1},
+            ).status_code
+            == 200
         )
 
     def test_reps_above_20_returns_400(self, client):
@@ -241,6 +252,23 @@ class TestRankLeaderboardSync:
         # RND-025: a lifter appears on the board after their first lift
         calls = self._capture(monkeypatch)
         auth = self._auth(make_token)
+        assert self._log(client, "squat", 100, auth).status_code == 200
+        assert len(calls) == 1
+        assert calls[0]["bests"] == {"squat": 116.7}
+
+    def test_logged_total_alone_is_not_forwarded(self, client, monkeypatch, make_token):
+        # RND-027: the board derives its own total from the three bests, so a
+        # self-reported total must never reach it — and with nothing else
+        # logged there is no entry to submit at all.
+        calls = self._capture(monkeypatch)
+        auth = self._auth(make_token)
+        assert self._log(client, "total", 600, auth).status_code == 200
+        assert calls == []
+
+    def test_logged_total_never_joins_the_bests(self, client, monkeypatch, make_token):
+        calls = self._capture(monkeypatch)
+        auth = self._auth(make_token)
+        assert self._log(client, "total", 600, auth).status_code == 200
         assert self._log(client, "squat", 100, auth).status_code == 200
         assert len(calls) == 1
         assert calls[0]["bests"] == {"squat": 116.7}

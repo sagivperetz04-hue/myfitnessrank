@@ -46,7 +46,8 @@ ONE_RM_KG = Histogram(
     "fitrank_one_rm_kg",
     "Estimated 1RM of ranked lifts (kg)",
     ["exercise"],
-    # Spans a beginner bench (~40) through a world-record deadlift (~505)
+    # Spans a beginner bench (~40) through a world-record deadlift (~505);
+    # "total" submissions land in the top buckets.
     buckets=(40, 60, 80, 100, 130, 160, 200, 250, 320, 400, 500, 700, 1000),
 )
 LEADERBOARD_SYNC_TOTAL = Counter(
@@ -55,11 +56,10 @@ LEADERBOARD_SYNC_TOTAL = Counter(
     ["outcome"],
 )
 
-_VALID_EXERCISES = ("squat", "bench", "deadlift")
-
-# "total" can't be logged as a lift — it's derived from the three bests — but
-# it is still a valid leaderboard sort
-_VALID_LIFTS = _VALID_EXERCISES + ("total",)
+# "total" is loggable again (RND-027) — it ranks and keeps history like any
+# other lift. It never reaches the leaderboard: the board's total_kg stays
+# derived from the three bests (RND-025).
+_VALID_EXERCISES = ("squat", "bench", "deadlift", "total")
 
 # All-time world records (kg); must stay in sync with WORLD_RECORDS in
 # frontend/src/App.jsx — the browser check is UX, this one is the gate
@@ -67,6 +67,7 @@ _WORLD_RECORDS_KG = {
     "squat": 525,
     "bench": 355,
     "deadlift": 505,
+    "total": 1152.5,
 }
 _WR_MARGIN_KG = 2
 
@@ -117,6 +118,9 @@ def _sync_leaderboard(conn, user_id, sex, bodyweight_kg, bearer):
     Best-effort: the lift is already logged, so a leaderboards outage must not
     fail the rank response. Partial bests are forwarded too — the board shows
     lifters after their first lift, with unlogged lifts left empty (RND-025).
+
+    A logged "total" is deliberately excluded: the board derives its own total
+    from the three bests, so a self-reported one must never feed it (RND-027).
     """
     try:
         with conn.cursor() as cur:
@@ -127,6 +131,10 @@ def _sync_leaderboard(conn, user_id, sex, bodyweight_kg, bearer):
                 (user_id,),
             )
             bests = {r["exercise"]: float(r["best"]) for r in cur.fetchall()}
+        # Nothing but totals logged so far — the board would reject an entry
+        # with no lifts, so there is nothing to sync yet.
+        if not bests:
+            return
         submit_bests(bearer, sex, bodyweight_kg, bests)
         LEADERBOARD_SYNC_TOTAL.labels(outcome="synced").inc()
         log.info("leaderboard sync ok user_id=%s sex=%s", user_id, sex)
@@ -400,8 +408,8 @@ def leaderboard():
 
     if sex not in ("M", "F"):
         return jsonify({"error": "sex must be M or F"}), 400
-    if lift not in _VALID_LIFTS:
-        return jsonify({"error": f"lift must be one of {_VALID_LIFTS}"}), 400
+    if lift not in _VALID_EXERCISES:
+        return jsonify({"error": f"lift must be one of {_VALID_EXERCISES}"}), 400
     if not weight_class:
         return jsonify({"error": "weight_class is required"}), 400
 
