@@ -13,6 +13,14 @@ service:
 # never committed to git
 existingSecret: leaderboards-db-credentials
 
+# Replays the committed schema against the live database on every sync. initdb
+# only runs on a fresh volume, so without this an existing EKS database never
+# receives a migration (RND-029). The schema file is idempotent, so re-running
+# it costs nothing when the database is already current.
+schemaJob:
+  enabled: true
+  backoffLimit: 3
+
 persistence:
   size: 1Gi
   # Empty = cluster default StorageClass ("standard" on kind)
