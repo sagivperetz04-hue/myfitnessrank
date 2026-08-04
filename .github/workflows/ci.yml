@@ -46,18 +46,21 @@ jobs:
             backend:
               - 'backend/**'
               - 'helm/core/**'
+              - 'helm/postgres/**'
               - 'helm/web-service/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             auth:
               - 'auth/**'
               - 'helm/core/**'
+              - 'helm/postgres-auth/**'
               - 'helm/web-service/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             leaderboards:
               - 'leaderboards/**'
               - 'helm/leaderboards/**'
+              - 'helm/postgres-leaderboards/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             frontend:

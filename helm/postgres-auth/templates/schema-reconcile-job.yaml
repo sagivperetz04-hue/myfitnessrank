@@ -1,0 +1,90 @@
+{{- if .Values.schemaJob.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "postgres-auth.fullname" . }}-schema
+  labels:
+    {{- include "postgres-auth.labels" . | nindent 4 }}
+  annotations:
+    # Replays the committed schema against the live database. initdb runs only
+    # when the data directory is empty, so on EKS a persisted volume keeps the
+    # schema it was born with and no migration ever reaches it — that is how
+    # prod ran for weeks without leaderboard_entries.notified_at, failing every
+    # /submit with a 500 and keeping every real user off the board (RND-029).
+    # ./start does this for the local kind cluster; this Job is its EKS half.
+    # A tracked resource rather than a hook, for the reason in RND-024: ArgoCD's
+    # operation-resume path runs with skipHooks=true, so a PostSync hook is
+    # silently dropped when a sync pauses and resumes. Replace=true recreates
+    # the Job despite Job immutability; the schema file is idempotent
+    # (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS), so re-running it
+    # on every sync is harmless.
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/sync-options: Replace=true
+    checksum/schema: {{ .Files.Get "files/initdb/01-schema.sql" | sha256sum }}
+spec:
+  backoffLimit: {{ .Values.schemaJob.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "postgres-auth.labels" . | nindent 8 }}
+      annotations:
+        checksum/schema: {{ .Files.Get "files/initdb/01-schema.sql" | sha256sum }}
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: schema
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          # Retry so the Job tolerates the database still starting on a fresh install.
+          command:
+            - sh
+            - -c
+            - |
+              for i in $(seq 1 30); do
+                psql -v ON_ERROR_STOP=1 -f /schema/01-schema.sql && exit 0
+                echo "schema reconcile attempt $i failed; retrying in 5s"
+                sleep 5
+              done
+              exit 1
+          env:
+            - name: PGHOST
+              value: {{ include "postgres-auth.fullname" . }}
+            - name: PGPORT
+              value: {{ .Values.service.port | quote }}
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: password
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: database
+          volumeMounts:
+            - name: schema
+              mountPath: /schema
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: schema
+          configMap:
+            name: {{ include "postgres-auth.fullname" . }}-initdb
+            items:
+              - key: 01-schema.sql
+                path: 01-schema.sql
+{{- end }}

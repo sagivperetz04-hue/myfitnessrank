@@ -2,7 +2,7 @@
 
 > Snapshot of everything built so far, section by section, plus the roadmap templates
 > for what remains (EKS, Terraform, Terragrunt, deploy pipelines, logging).
-> Last updated: 2026-08-04, RND-028: `global_standards` recalibrated so no threshold sits above its world record (Elite was unreachable for the open-class deadlift and for total), plus a reconcile Job so the corrected thresholds actually reach persisted databases on EKS.
+> Last updated: 2026-08-04, RND-029: the charts' initdb schema copies had drifted from the services' `schema.sql` — prod's `leaderboard_entries` was missing `notified_at`, so every `/submit` 500'd and **no real user ever reached the production leaderboard**. Copies resynced, schema-reconcile Jobs added for EKS, and a test per service that fails on drift.
 
 ---
 
@@ -104,6 +104,8 @@ Online-accounts microservice: signup, login, session management. Same Flask/guni
 ## 4. Leaderboards Service (`leaderboards/`) — RND-003
 
 Public leaderboards + authenticated lift submission. Own Postgres, seeded with a realistic lifter pool.
+
+> **RND-029 incident.** The chart's initdb copy of the schema had drifted from `leaderboards/schema.sql` and was missing `notified_at`, so every EKS database was created without it. `submit_lift`'s `RETURNING` clause names that column, so **every `/submit` returned 500** — and because the backend's sync is best-effort by design, the failure only ever surfaced as a log warning. Prod ran this way with 1240 seed rows and **zero user entries**: the headline feature never worked in production for a real user. Nothing caught it because `./start` replays the missing `ALTER`, so the local cluster was always correct. Fixed by resyncing the copies, adding the schema-reconcile Jobs, and a per-service test that fails if the two files ever differ again.
 
 ### Application code
 | File | What it does |
@@ -253,7 +255,7 @@ Local stand-in for EKS so the whole GitOps loop runs on one machine.
 6. Builds app images (`REBUILD=1` to force) and `kind load`s them into the node; tags are **sourced from Helm values** so git stays authoritative.
 7. Applies `root-app.yaml`; ArgoCD does the rest.
 8. Reconciles `global_standards` seed data in every env on every run (TRUNCATE + INSERT in one transaction). **This covers the local kind cluster only** — EKS gets the same reconciliation from the `postgres-standards` Job in `helm/postgres` (RND-028), a tracked sync-wave-5 resource with `Replace=true` that re-applies the upserting seed on every ArgoCD sync.
-9. Reconciles the leaderboards schema in every env (`ADD COLUMN IF NOT EXISTS notified_at` — initdb only runs on fresh volumes).
+9. Reconciles the leaderboards schema in every env (`ADD COLUMN IF NOT EXISTS notified_at` — initdb only runs on fresh volumes). **Local only, and that was the trap (RND-029):** because `./start` replayed it, the drift never showed on the kind cluster, while EKS silently ran without the column. `helm/postgres-auth` and `helm/postgres-leaderboards` now carry `*-schema` reconcile Jobs (sync-wave 5, `Replace=true`) that replay the committed schema on every ArgoCD sync — the EKS half of this step.
 9. Auto-manages detached port-forwards: ArgoCD UI :8081, Grafana :3000; apps via ingress at `dev.localhost:8080`, `staging.localhost:8080`, and `localhost:8080` (prod).
 
 ### `./shutdown`
