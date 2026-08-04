@@ -2,7 +2,7 @@
 
 > Snapshot of everything built so far, section by section, plus the roadmap templates
 > for what remains (EKS, Terraform, Terragrunt, deploy pipelines, logging).
-> Last updated: 2026-08-04, RND-027: "total" is loggable again (it ranks and keeps history, but never feeds the leaderboard — the board's total stays derived); over-the-record totals get a new-world-record prompt, and the absurd-weight prompts no longer fire on totals.
+> Last updated: 2026-08-04, RND-028: `global_standards` recalibrated so no threshold sits above its world record (Elite was unreachable for the open-class deadlift and for total), plus a reconcile Job so the corrected thresholds actually reach persisted databases on EKS.
 
 ---
 
@@ -46,7 +46,7 @@ Core ranking API. Python 3.11 + Flask 3.0.3, served by gunicorn (2 workers).
 | `services/tokens.py` | RND-011: verify-only JWT decode (PyJWT, shared `JWT_SIGNING_KEY` + issuer with auth). `/api/rank` uses it to take a signed-in lifter's identity from the token, never a spoofable body field |
 | `gunicorn.conf.py` | Creates `PROMETHEUS_MULTIPROC_DIR` at startup so multi-worker metric counters aggregate correctly |
 | `schema.sql` | `users`, `workout_logs`, `global_standards` tables |
-| `scripts/generate_global_standards.py` + `seed_global_standards.sql` | Generates and seeds the benchmark distribution the percentile ranking compares against |
+| `scripts/generate_global_standards.py` + `seed_global_standards.sql` | Generates and seeds the benchmark distribution the percentile ranking compares against. **RND-028 calibration:** thresholds come from a squat percentile × a per-lift ratio, which overshot for deadlift and total — it models one athlete at the same percentile in all three lifts, while the record total (1152.5) is far below the sum of the individual records (1385). Any threshold above the world record is unreachable, because `/api/rank` rejects submissions over WR + 2; the open-class deadlift capped at Platinum and a record-equalling total scored Gold. `calibrate()` now scales any over-record curve down so its 99th percentile lands on the record, preserving the researched shape. Curves already under the record are untouched — `WORLD_RECORDS_KG` holds men's raw marks, so stretching the women's curves to them would calibrate against the wrong population. The seed is now an **upsert** (`DO UPDATE`, not `DO NOTHING`) so re-running it corrects a persisted database |
 
 ### Endpoints
 | Method | Path | Notes |
@@ -252,7 +252,7 @@ Local stand-in for EKS so the whole GitOps loop runs on one machine.
 5. Creates the three env namespaces and, per env, independently generated out-of-band Secrets (DB credentials ×3, JWT signing key, Fernet key), plus `grafana-admin` in `monitoring`.
 6. Builds app images (`REBUILD=1` to force) and `kind load`s them into the node; tags are **sourced from Helm values** so git stays authoritative.
 7. Applies `root-app.yaml`; ArgoCD does the rest.
-8. Reconciles `global_standards` seed data in every env on every run.
+8. Reconciles `global_standards` seed data in every env on every run (TRUNCATE + INSERT in one transaction). **This covers the local kind cluster only** — EKS gets the same reconciliation from the `postgres-standards` Job in `helm/postgres` (RND-028), a tracked sync-wave-5 resource with `Replace=true` that re-applies the upserting seed on every ArgoCD sync.
 9. Reconciles the leaderboards schema in every env (`ADD COLUMN IF NOT EXISTS notified_at` — initdb only runs on fresh volumes).
 9. Auto-manages detached port-forwards: ArgoCD UI :8081, Grafana :3000; apps via ingress at `dev.localhost:8080`, `staging.localhost:8080`, and `localhost:8080` (prod).
 

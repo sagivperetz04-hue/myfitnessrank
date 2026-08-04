@@ -13,6 +13,14 @@ service:
 # never committed to git
 existingSecret: fitrank-db-credentials
 
+# Re-applies the committed global_standards on every sync. initdb seeds them
+# only on a fresh volume, so without this a persisted database keeps its
+# original thresholds forever (RND-028). The seed is an upsert, so re-running
+# it costs one statement and changes nothing when already correct.
+standardsJob:
+  enabled: true
+  backoffLimit: 3
+
 persistence:
   size: 1Gi
   # Empty = cluster default StorageClass ("standard" on kind)

@@ -49,6 +49,52 @@ LIFT_SCALE = {
 
 PERCENTILES = [99, 95, 90, 75, 50, 0]
 
+# All-time RAW world records (kg) — must stay in sync with _WORLD_RECORDS_KG in
+# backend/app.py, which is the submission gate.
+WORLD_RECORDS_KG = {"squat": 525, "bench": 355, "deadlift": 505, "total": 1152.5}
+
+
+def calibrate(rows):
+    """Scale down any curve whose top threshold sits above the world record.
+
+    Thresholds come from a squat percentile times a per-lift ratio, which
+    overshoots for deadlift and total: it models one athlete at the same
+    percentile in all three lifts at once. Reality disagrees — the record total
+    (1152.5) is well under the sum of the individual records (1385).
+
+    Anything above the record is unreachable by construction, because the gate
+    rejects submissions over WR + 2. That made the top tiers impossible to earn:
+    a world-record total scored Gold, and the open-class deadlift capped at
+    Platinum.
+
+    Scaling the whole curve keeps the researched shape and only corrects its
+    ceiling. Curves already under the record are left untouched — these records
+    are men's raw marks, so stretching the women's curves up to them would
+    calibrate against the wrong population.
+    """
+    peaks = {}
+    for lift, sex, _wc, _pct, min_kg, track in rows:
+        key = (lift, sex, track)
+        peaks[key] = max(peaks.get(key, 0.0), min_kg)
+
+    factors = {
+        key: WORLD_RECORDS_KG[key[0]] / peak
+        for key, peak in peaks.items()
+        if peak > WORLD_RECORDS_KG[key[0]]
+    }
+
+    return [
+        (
+            lift,
+            sex,
+            wc,
+            pct,
+            round(min_kg * factors.get((lift, sex, track), 1.0), 1),
+            track,
+        )
+        for lift, sex, wc, pct, min_kg, track in rows
+    ]
+
 
 def generate():
     rows = []
@@ -65,7 +111,7 @@ def generate():
                             else 0.0
                         )
                         rows.append((lift, sex, wc, pct, min_kg, track))
-    return rows
+    return calibrate(rows)
 
 
 def main():
@@ -82,7 +128,14 @@ def main():
         f"  ('{lift}', '{sex}', {wc}, {pct}, {min_kg}, '{track}')"
         for lift, sex, wc, pct, min_kg, track in rows
     ]
-    print(",\n".join(formatted) + "\nON CONFLICT DO NOTHING;")
+    # DO UPDATE, not DO NOTHING: initdb only runs on a fresh volume, so a
+    # persisted database keeps whatever it was first seeded with. Re-running
+    # this file has to be able to correct stale thresholds in place.
+    print(
+        ",\n".join(formatted)
+        + "\nON CONFLICT (lift, sex, weight_class_kg, percentile, track)"
+        + "\n  DO UPDATE SET min_kg = EXCLUDED.min_kg;"
+    )
 
 
 if __name__ == "__main__":
